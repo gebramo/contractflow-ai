@@ -11,12 +11,35 @@ import {
   type SortingState,
 } from "@tanstack/react-table";
 import { useGridStore } from "@/stores/grid-store";
+import { useConfigStore } from "@/stores/config-store";
 
-export function DataGrid() {
+interface DataGridProps {
+  onGenerateRow?: (rowIndex: number) => void;
+}
+
+export function DataGrid({ onGenerateRow }: DataGridProps) {
   const { headers, rows, selectedRows, toggleRow, selectAll, deselectAll, updateCell } =
     useGridStore();
+  const placeholders = useConfigStore((s) => s.placeholders);
+  const config = useConfigStore((s) => s.config);
+  const columnMapping = config?.columnMapping ?? {};
   const [sorting, setSorting] = useState<SortingState>([]);
   const [globalFilter, setGlobalFilter] = useState("");
+
+  // Only show columns that are mapped to template placeholders (or match by name)
+  const visibleHeaders = useMemo(() => {
+    if (placeholders.length === 0) return headers;
+    const mappedColumns = new Set<string>();
+    for (const p of placeholders) {
+      const col = columnMapping[p] || p;
+      if (headers.includes(col)) mappedColumns.add(col);
+    }
+    // Always include first column (usually identifier like POLOS) if not already
+    if (mappedColumns.size > 0 && headers.length > 0 && !mappedColumns.has(headers[0])) {
+      mappedColumns.add(headers[0]);
+    }
+    return mappedColumns.size > 0 ? headers.filter((h) => mappedColumns.has(h)) : headers;
+  }, [headers, placeholders, columnMapping]);
 
   const columns = useMemo<ColumnDef<Record<string, string>>[]>(() => {
     const selectCol: ColumnDef<Record<string, string>> = {
@@ -42,8 +65,13 @@ export function DataGrid() {
       size: 40,
     };
 
-    const dataCols: ColumnDef<Record<string, string>>[] = headers.map(
-      (header) => ({
+    // Use visibleHeaders (deduplicated via index for uniqueness)
+    const seen = new Set<string>();
+    const dataCols: ColumnDef<Record<string, string>>[] = [];
+    for (const header of visibleHeaders) {
+      if (seen.has(header)) continue;
+      seen.add(header);
+      dataCols.push({
         accessorKey: header,
         header,
         cell: ({ row, column }) => {
@@ -59,11 +87,25 @@ export function DataGrid() {
             />
           );
         },
-      })
-    );
+      });
+    }
 
-    return [selectCol, ...dataCols];
-  }, [headers, rows.length, selectedRows, toggleRow, selectAll, deselectAll, updateCell]);
+    const actionCol: ColumnDef<Record<string, string>> = {
+      id: "action",
+      header: "Acao",
+      cell: ({ row }) => (
+        <button
+          onClick={() => onGenerateRow?.(row.index)}
+          className="rounded bg-green-600 px-2 py-0.5 text-xs font-medium text-white hover:bg-green-700"
+        >
+          Gerar
+        </button>
+      ),
+      size: 80,
+    };
+
+    return [selectCol, ...dataCols, actionCol];
+  }, [visibleHeaders, rows.length, selectedRows, toggleRow, selectAll, deselectAll, updateCell, onGenerateRow]);
 
   const table = useReactTable({
     data: rows,

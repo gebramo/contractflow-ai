@@ -2,6 +2,10 @@ import { auth } from "@/lib/auth";
 import { uploadFile, testDriveAccess } from "@/lib/google/drive";
 import { NextRequest, NextResponse } from "next/server";
 
+// Increase body size limit for DOCX uploads on Vercel
+export const maxDuration = 30;
+export const dynamic = "force-dynamic";
+
 export async function POST(request: NextRequest) {
   const session = await auth();
   if (!session) {

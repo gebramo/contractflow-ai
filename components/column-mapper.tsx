@@ -7,7 +7,8 @@ import { useState, useEffect } from "react";
 function fuzzyMatch(a: string, b: string): boolean {
   const normalize = (s: string) =>
     s.toLowerCase().replace(/[_\s-]/g, "").replace(/[àáâã]/g, "a").replace(/[éê]/g, "e").replace(/[íî]/g, "i").replace(/[óôõ]/g, "o").replace(/[úû]/g, "u").replace(/[ç]/g, "c");
-  return normalize(a) === normalize(b) || normalize(a).includes(normalize(b)) || normalize(b).includes(normalize(a));
+  // Only match on exact equality after normalization (no substring matching)
+  return normalize(a) === normalize(b);
 }
 
 export function ColumnMapper() {
@@ -25,6 +26,13 @@ export function ColumnMapper() {
     }
     setMapping(autoMap);
   }, [placeholders, headers]);
+
+  // Sync local mapping to config store
+  useEffect(() => {
+    const config = useConfigStore.getState().config;
+    if (!config) return;
+    useConfigStore.getState().setConfig({ ...config, columnMapping: mapping });
+  }, [mapping]);
 
   if (placeholders.length === 0 || headers.length === 0) return null;
 
@@ -54,7 +62,7 @@ export function ColumnMapper() {
         {placeholders.map((placeholder) => (
           <div key={placeholder} className="flex items-center gap-2">
             <span className="w-40 rounded bg-blue-100 px-2 py-1 text-xs font-mono text-blue-800">
-              {`{{${placeholder}}}`}
+              {`[${placeholder}]`}
             </span>
             <span className="text-xs text-gray-400">→</span>
             <select
@@ -72,7 +80,7 @@ export function ColumnMapper() {
               }`}
             >
               <option value="">-- Selecionar coluna --</option>
-              {headers.map((h) => (
+              {[...new Set(headers)].map((h) => (
                 <option key={h} value={h}>
                   {h}
                 </option>

@@ -7,11 +7,12 @@ interface ConfigState {
   driveConnected: boolean;
   templateLoaded: boolean;
   templateBuffer: ArrayBuffer | null;
+  templateFileName: string | null;
   placeholders: string[];
   setConfig: (config: UserConfig) => void;
   setSheetConnected: (connected: boolean) => void;
   setDriveConnected: (connected: boolean) => void;
-  setTemplate: (buffer: ArrayBuffer, placeholders: string[]) => void;
+  setTemplate: (buffer: ArrayBuffer, placeholders: string[], fileName: string) => void;
   clearTemplate: () => void;
 }
 
@@ -21,12 +22,13 @@ export const useConfigStore = create<ConfigState>((set) => ({
   driveConnected: false,
   templateLoaded: false,
   templateBuffer: null,
+  templateFileName: null,
   placeholders: [],
   setConfig: (config) => set({ config }),
   setSheetConnected: (connected) => set({ sheetConnected: connected }),
   setDriveConnected: (connected) => set({ driveConnected: connected }),
-  setTemplate: (buffer, placeholders) =>
-    set({ templateBuffer: buffer, placeholders, templateLoaded: true }),
+  setTemplate: (buffer, placeholders, fileName) =>
+    set({ templateBuffer: buffer, placeholders, templateFileName: fileName, templateLoaded: true }),
   clearTemplate: () =>
-    set({ templateBuffer: null, placeholders: [], templateLoaded: false }),
+    set({ templateBuffer: null, templateFileName: null, placeholders: [], templateLoaded: false }),
 }));

@@ -5,10 +5,12 @@ import { useGridStore } from "@/stores/grid-store";
 import { useConfigStore } from "@/stores/config-store";
 import { useLogStore } from "@/stores/log-store";
 import { generateContract } from "@/services/docx-generator";
+import { uploadToDriveDirect } from "@/lib/drive-upload-client";
 
 export function GenerateButton() {
   const { rows, selectedRows } = useGridStore();
-  const { templateBuffer, placeholders, config } = useConfigStore();
+  const { templateBuffer, templateFileName, placeholders, config } = useConfigStore();
+  const headers = useGridStore((s) => s.headers);
   const addLog = useLogStore((s) => s.addLog);
   const [generating, setGenerating] = useState(false);
   const [progress, setProgress] = useState({ current: 0, total: 0 });
@@ -26,6 +28,7 @@ export function GenerateButton() {
 
     const generated: { blob: Blob; name: string }[] = [];
     let errors = 0;
+    let accessToken: string | null = null;
 
     for (let i = 0; i < indices.length; i++) {
       const row = rows[indices[i]];
@@ -40,32 +43,35 @@ export function GenerateButton() {
           data[placeholder] = row[column] || "";
         }
 
+        const polosValue = row["POLOS"] || row[headers[0]] || "";
         const result = generateContract(
           templateBuffer,
           data,
-          config.fileNamingTemplate
+          templateFileName || "Contrato.docx",
+          polosValue
         );
 
         generated.push({ blob: result.arquivo, name: result.nomeArquivo });
 
-        // Upload to Drive if configured
+        // Upload to Drive if configured (direct from browser)
         if (config.driveFolderId) {
           try {
-            const formData = new FormData();
-            formData.append("file", result.arquivo, result.nomeArquivo);
-            formData.append("folderId", config.driveFolderId);
-            formData.append("fileName", result.nomeArquivo);
-
-            const res = await fetch("/api/drive/upload", {
-              method: "POST",
-              body: formData,
-            });
-
-            if (res.ok) {
-              const { webViewLink } = await res.json();
-              addLog("success", `${result.nomeArquivo} → Drive: ${webViewLink}`);
+            if (!accessToken) {
+              const tokenRes = await fetch("/api/auth/token");
+              if (tokenRes.ok) {
+                accessToken = (await tokenRes.json()).accessToken;
+              }
+            }
+            if (accessToken) {
+              const driveResult = await uploadToDriveDirect(
+                accessToken,
+                config.driveFolderId,
+                result.nomeArquivo,
+                result.arquivo
+              );
+              addLog("success", `${result.nomeArquivo} → Drive: ${driveResult.webViewLink}`);
             } else {
-              addLog("warning", `${result.nomeArquivo} gerado, falha no upload Drive`);
+              addLog("warning", `${result.nomeArquivo} gerado, sessao expirada`);
             }
           } catch {
             addLog("warning", `${result.nomeArquivo} gerado, erro no upload Drive`);
@@ -86,16 +92,8 @@ export function GenerateButton() {
       }
     }
 
-    // Download files
-    if (generated.length === 1) {
-      const url = URL.createObjectURL(generated[0].blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = generated[0].name;
-      a.click();
-      URL.revokeObjectURL(url);
-    } else if (generated.length > 1) {
-      // Download individual files (ZIP would require additional dependency)
+    // If Drive not configured, download locally as fallback
+    if (!config.driveFolderId && generated.length > 0) {
       for (const file of generated) {
         const url = URL.createObjectURL(file.blob);
         const a = document.createElement("a");

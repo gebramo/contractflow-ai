@@ -2,6 +2,7 @@
 
 import { useState, useCallback } from "react";
 import { useConfigStore } from "@/stores/config-store";
+import { useGridStore } from "@/stores/grid-store";
 import { useLogStore } from "@/stores/log-store";
 import { extractSheetId, extractDriveFolderId } from "@/lib/utils";
 import { detectPlaceholders } from "@/services/docx-generator";
@@ -18,6 +19,7 @@ export function ConfigPanel() {
     setConfig,
   } = useConfigStore();
   const addLog = useLogStore((s) => s.addLog);
+  const setGridData = useGridStore((s) => s.setData);
 
   const [sheetUrl, setSheetUrl] = useState("");
   const [driveUrl, setDriveUrl] = useState("");
@@ -35,7 +37,17 @@ export function ConfigPanel() {
       const res = await fetch(
         `/api/sheets/data?spreadsheetId=${sheetId}`
       );
-      if (!res.ok) throw new Error("Falha ao conectar");
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        if (res.status === 401) {
+          addLog("error", "Sessao expirada. Faca login novamente.");
+          setSheetLoading(false);
+          return;
+        }
+        throw new Error(body.error || `HTTP ${res.status}`);
+      }
+      const { headers, rows } = await res.json();
+      setGridData(headers || [], rows || []);
       setSheetConnected(true);
       setConfig({
         id: "",
@@ -47,14 +59,14 @@ export function ConfigPanel() {
         columnMapping: {},
         fileNamingTemplate: "Contrato_{{CNPJ}}_{{DATA}}.docx",
       });
-      addLog("success", `Planilha conectada: ${sheetId}`);
+      addLog("success", `Planilha conectada: ${sheetId} (${(rows || []).length} linhas)`);
     } catch {
       addLog("error", "Erro ao conectar com a planilha. Verifique permissoes.");
       setSheetConnected(false);
     } finally {
       setSheetLoading(false);
     }
-  }, [sheetUrl, addLog, setSheetConnected, setConfig]);
+  }, [sheetUrl, addLog, setSheetConnected, setConfig, setGridData]);
 
   const handleDriveConnect = useCallback(async () => {
     const folderId = extractDriveFolderId(driveUrl);
@@ -67,8 +79,20 @@ export function ConfigPanel() {
       const res = await fetch(
         `/api/drive/upload?folderId=${folderId}&test=true`
       );
-      if (!res.ok) throw new Error("Sem permissao");
+      if (!res.ok) {
+        if (res.status === 401) {
+          addLog("error", "Sessao expirada. Faca login novamente.");
+          setDriveLoading(false);
+          return;
+        }
+        throw new Error("Sem permissao");
+      }
       setDriveConnected(true);
+      // Save driveFolderId to config
+      const currentConfig = useConfigStore.getState().config;
+      if (currentConfig) {
+        setConfig({ ...currentConfig, driveFolderUrl: driveUrl, driveFolderId: folderId });
+      }
       addLog("success", `Pasta Drive conectada: ${folderId}`);
     } catch {
       addLog("error", "Erro ao conectar com Drive. Verifique permissoes.");
@@ -76,7 +100,7 @@ export function ConfigPanel() {
     } finally {
       setDriveLoading(false);
     }
-  }, [driveUrl, addLog, setDriveConnected]);
+  }, [driveUrl, addLog, setDriveConnected, setConfig]);
 
   const handleTemplateUpload = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -95,13 +119,21 @@ export function ConfigPanel() {
       const buffer = await file.arrayBuffer();
       try {
         const detected = detectPlaceholders(buffer);
-        setTemplate(buffer, detected);
-        addLog(
-          "success",
-          `Template "${file.name}" carregado: ${detected.length} placeholders detectados`
-        );
-      } catch {
-        addLog("error", "Erro ao processar template .docx");
+        setTemplate(buffer, detected, file.name);
+        if (detected.length > 0) {
+          addLog(
+            "success",
+            `Template "${file.name}" carregado: ${detected.length} placeholders detectados: ${detected.join(", ")}`
+          );
+        } else {
+          addLog(
+            "warning",
+            `Template "${file.name}" carregado, mas nenhum placeholder [CAMPO] ou {{CAMPO}} foi encontrado`
+          );
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Erro desconhecido";
+        addLog("error", `Erro ao processar template .docx: ${msg}`);
       }
     },
     [addLog, setTemplate]
@@ -159,7 +191,7 @@ export function ConfigPanel() {
                   key={p}
                   className="rounded bg-blue-100 px-2 py-0.5 text-xs text-blue-800"
                 >
-                  {`{{${p}}}`}
+                  {`[${p}]`}
                 </span>
               ))}
             </div>
